@@ -106,6 +106,9 @@ impl Worker {
                     if !confirmed {
                         // The creator is an admin whatever the answer says.
                         settings.admins.extend(me.iter().cloned());
+                        // A create reply does not confirm which identities
+                        // the group exposes in its member list.
+                        settings.member_identities = None;
                     }
                     let unadded = if confirmed {
                         crate::new_group::unadded(&picked, &participants)
@@ -150,7 +153,7 @@ impl Worker {
         result: Result<CreatedGroup, CreateFailure>,
         picture: Option<PathBuf>,
     ) {
-        let group = match result {
+        let mut group = match result {
             Ok(group) => group,
             Err(failure) => {
                 log::warn!("could not create a group ({})", failure.kind());
@@ -180,6 +183,7 @@ impl Worker {
         let _ = self
             .archive
             .set_group_rights(&chat, group.info_locked, group.admin);
+        super::group_admin::add_member_aliases(&mut group.settings, &self.lid_to_pn);
         let _ = self.archive.set_group_settings(&chat, &group.settings);
         let _ = self.archive.set_group_description(&chat, "");
         let _ = self.archive.touch_activity(&chat, group.created_at);
@@ -400,6 +404,7 @@ mod tests {
                     settings: crate::model::GroupSettings {
                         member_tags: Some(Default::default()),
                         member_tags_enabled: Some(false),
+                        member_identities: Some(Default::default()),
                         ..Default::default()
                     },
                     created_at: 1_700_000_000,
