@@ -1109,18 +1109,28 @@ impl Archive {
     pub fn set_group_settings(&self, id: &str, settings: &GroupSettings) -> Result<()> {
         // A mapping may have arrived while the metadata request was in flight.
         let mut mapped = None;
-        for member in settings.member_tags.iter().flat_map(|tags| tags.keys()) {
+        let tags = settings.member_tags.as_ref();
+        let identities = settings
+            .member_identities
+            .iter()
+            .flat_map(|members| members.keys());
+        // A tagged member may appear in both maps. Resolve each key only once.
+        let members = tags
+            .into_iter()
+            .flat_map(|tags| tags.keys())
+            .chain(identities.filter(|id| !tags.is_some_and(|tags| tags.contains_key(*id))));
+        for member in members {
             let phone = self.reactor(member)?;
             if phone != *member {
                 mapped
                     .get_or_insert_with(|| settings.clone())
-                    .rekey_member_tag(member, &phone, None);
+                    .rekey_member(member, &phone, None);
             }
             // Older messages may name another privacy id for the same phone.
             for lid in self.member_lids(&phone)? {
                 mapped
                     .get_or_insert_with(|| settings.clone())
-                    .rekey_member_tag(&lid, &phone, None);
+                    .rekey_member(&lid, &phone, None);
             }
         }
         self.write_group_settings(id, mapped.as_ref().unwrap_or(settings))
@@ -1149,8 +1159,8 @@ impl Archive {
         Ok(())
     }
 
-    /// Reconciles cached member tags inside the same batch as the mapping.
-    fn rekey_group_member_tags(&self, lid: &str, phone: &str) -> Result<bool> {
+    /// Reconciles cached group member details inside the same batch as the mapping.
+    fn rekey_group_members(&self, lid: &str, phone: &str) -> Result<bool> {
         let mut statement = self.connection.prepare_cached(
             "SELECT id, group_settings FROM chats
              WHERE instr(group_settings, ?1) > 0 OR instr(group_settings, ?2) > 0",
@@ -1174,7 +1184,7 @@ impl Archive {
                 continue;
             };
             // Only number changes can move a phone-keyed roster entry.
-            let mut participants = if replacement && settings.member_tag_aliases.contains_key(lid) {
+            let mut participants = if replacement && settings.member_aliases.contains_key(lid) {
                 let roster: String = self.connection.query_row(
                     "SELECT participants FROM chats WHERE id = ?1",
                     [&id],
@@ -1184,9 +1194,9 @@ impl Archive {
             } else {
                 None
             };
-            let mut updated = settings.rekey_member_tag(lid, phone, participants.as_mut());
+            let mut updated = settings.rekey_member(lid, phone, participants.as_mut());
             for alias in &aliases {
-                updated |= settings.rekey_member_tag(alias, phone, None);
+                updated |= settings.rekey_member(alias, phone, None);
             }
             if updated {
                 self.write_group_settings(&id, &settings)?;
@@ -1827,7 +1837,7 @@ impl Archive {
         let phone_chat = format!("{pn}@s.whatsapp.net");
         Self::merge_group_recipient(&transaction, &lid_chat, &phone_chat)?;
         let favorite = Self::move_favorite(&transaction, &lid_chat, &phone_chat)?;
-        let group_tags = self.rekey_group_member_tags(&lid_chat, &phone_chat)?;
+        let group_members = self.rekey_group_members(&lid_chat, &phone_chat)?;
         self.connection.execute(
             "INSERT INTO lids (lid, pn) VALUES (?1, ?2) ON CONFLICT(lid) DO UPDATE SET pn = excluded.pn",
             params![lid, pn],
@@ -2066,7 +2076,7 @@ impl Archive {
         self.purge_chat_rows(&lid_chat)?;
         transaction.execute("DELETE FROM chats WHERE id = ?1", params![lid_chat])?;
         transaction.commit()?;
-        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || restored > 0 || group_tags)
+        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || restored > 0 || group_members)
     }
 
     /// How many distinct messages the unread counts of `from` and `to` cover,
@@ -6783,6 +6793,39 @@ pub(crate) mod tests {
         let row = archive.chat(group).unwrap().unwrap();
         assert_eq!(row.member_tag("9@lid"), Some("Coach"));
         assert_eq!(row.member_tag(new), Some("Treasurer"));
+    }
+
+    #[test]
+    fn a_replacement_number_keeps_the_username_but_needs_its_own_visibility() {
+        use crate::model::GroupMemberIdentity;
+        let archive = Archive::in_memory().unwrap();
+        let group = "fixture@g.us";
+        let old = "1@s.whatsapp.net";
+        let new = "2@s.whatsapp.net";
+        archive.ensure_chat(group, "Club").unwrap();
+        archive.put_lid("9", "1").unwrap();
+        let identity = GroupMemberIdentity {
+            username: Some("@fixture".into()),
+            phone_visible: true,
+        };
+        let settings = GroupSettings {
+            member_identities: Some([(old.into(), identity)].into()),
+            ..Default::default()
+        };
+        archive.set_group_settings(group, &settings).unwrap();
+        assert!(archive.put_lid("9", "2").unwrap());
+        let settings = archive
+            .chat(group)
+            .unwrap()
+            .unwrap()
+            .group_settings
+            .unwrap();
+        assert_eq!(settings.member_id("9@lid"), new);
+        let members = settings.member_identities.unwrap();
+        assert!(!members.contains_key(old));
+        assert_eq!(members[new].username.as_deref(), Some("@fixture"));
+        assert!(!members[new].phone_visible);
+        assert!(!archive.put_lid("9", "2").unwrap());
     }
 
     #[test]

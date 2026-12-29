@@ -11,7 +11,7 @@
 use super::*;
 use crate::backend::{GroupAnswer, MemberAnswer};
 use crate::group_admin::{Added, Failure, InviteLink, MemberChange, Permission, Refusal};
-use crate::model::GroupSettings;
+use crate::model::{GroupMemberIdentity, GroupSettings};
 use whatsapp_rust::{
     GroupError, GroupMetadata, MemberAddMode, MemberLinkMode, MembershipApprovalMode,
     ParticipantChangeResponse,
@@ -410,7 +410,7 @@ impl Worker {
                 // An identity mapping can arrive while the request is in
                 // flight. The archived roster may still name the old ID.
                 let removed = self.canonical_id(settings.member_id(member));
-                let aliases = &settings.member_tag_aliases;
+                let aliases = &settings.member_aliases;
                 let keep = |id: &str| {
                     id != member
                         && self.canonical_id(aliases.get(id).map_or(id, String::as_str)) != removed
@@ -419,10 +419,13 @@ impl Worker {
                 if let Some(tags) = &mut settings.member_tags {
                     tags.retain(|id, _| keep(id));
                 }
+                if let Some(identities) = &mut settings.member_identities {
+                    identities.retain(|id, _| keep(id));
+                }
                 let participants: Vec<String> =
                     row.participants.into_iter().filter(|id| keep(id)).collect();
                 settings
-                    .member_tag_aliases
+                    .member_aliases
                     .retain(|alias, id| alias != member && self.canonical_id(id) != removed);
                 let _ = self.archive.set_participants(chat, &participants);
             }
@@ -436,7 +439,7 @@ impl Worker {
     }
 }
 
-/// A group's permissions, admins and member tags from its metadata, under
+/// A group's permissions, admins and member details from its metadata, under
 /// canonical chat ids. Only an explicit "all members" lets members add
 /// people or share the link: WhatsApp's default is admins only.
 pub(super) fn settings_of(
@@ -452,8 +455,32 @@ pub(super) fn settings_of(
         ..GroupSettings::default()
     };
     let mut tags = std::collections::BTreeMap::new();
+    let mut identities = std::collections::BTreeMap::new();
     for participant in &metadata.participants {
         let id = new_group::member_id(participant, lids);
+        let username = participant
+            .username
+            .as_deref()
+            .map(str::trim)
+            .map(|name| name.trim_start_matches('@'))
+            .filter(|name| !name.is_empty())
+            .map(|name| format!("@{name}"));
+        let identity = GroupMemberIdentity {
+            username,
+            phone_visible: participant.jid.is_pn()
+                || participant.phone_number.as_ref().is_some_and(Jid::is_pn),
+        };
+        identities.insert(id.clone(), identity);
+        for jid in [&participant.jid]
+            .into_iter()
+            .chain(participant.lid.as_ref())
+            .filter(|jid| jid.is_lid())
+        {
+            let alias = jid.to_non_ad_string();
+            if alias != id {
+                settings.member_aliases.insert(alias, id.clone());
+            }
+        }
         if let Some(tag) = participant
             .details
             .as_ref()
@@ -462,16 +489,6 @@ pub(super) fn settings_of(
             .filter(|tag| !tag.is_empty())
         {
             tags.insert(id.clone(), tag.to_owned());
-            for jid in [&participant.jid]
-                .into_iter()
-                .chain(participant.lid.as_ref())
-                .filter(|jid| jid.is_lid())
-            {
-                let alias = jid.to_non_ad_string();
-                if alias != id {
-                    settings.member_tag_aliases.insert(alias, id.clone());
-                }
-            }
         }
         if participant.is_super_admin() {
             settings.super_admins.push(id.clone());
@@ -481,6 +498,7 @@ pub(super) fn settings_of(
         }
     }
     settings.member_tags = Some(tags);
+    settings.member_identities = Some(identities);
     settings
 }
 
@@ -492,7 +510,7 @@ pub(super) fn reconcile_members(
     lids: &HashMap<String, String>,
 ) {
     let replacements: Vec<_> = settings
-        .member_tag_aliases
+        .member_aliases
         .iter()
         .filter_map(|(lid, old)| {
             let pn = lids.get(lid.strip_suffix("@lid")?)?;
@@ -501,19 +519,20 @@ pub(super) fn reconcile_members(
         })
         .collect();
     for (lid, phone) in replacements {
-        settings.rekey_member_tag(&lid, &phone, Some(participants));
+        settings.rekey_member(&lid, &phone, Some(participants));
     }
     let member_numbers: HashSet<&str> = settings
-        .member_tags
+        .member_identities
         .iter()
         .flat_map(|members| members.keys())
+        .chain(settings.member_tags.iter().flat_map(|tags| tags.keys()))
         .filter_map(|id| id.strip_suffix("@s.whatsapp.net"))
         .collect();
     if !member_numbers.is_empty() {
         for (lid, pn) in lids {
             if member_numbers.contains(pn.as_str()) {
                 settings
-                    .member_tag_aliases
+                    .member_aliases
                     .entry(format!("{lid}@lid"))
                     .or_insert_with(|| format!("{pn}@s.whatsapp.net"));
             }
@@ -647,6 +666,7 @@ mod tests {
         let member = GroupParticipant::new(GRACE.parse().unwrap());
         metadata.participants = vec![creator, admin, member];
         let settings = settings_of(&metadata, &lids);
+        let creator = "15550000003@s.whatsapp.net";
         assert_eq!(
             settings,
             GroupSettings {
@@ -658,12 +678,87 @@ mod tests {
                 super_admins: vec!["15550000003@s.whatsapp.net".into()],
                 member_tags: Some(Default::default()),
                 member_tags_enabled: Some(false),
-                member_tag_aliases: Default::default(),
+                member_identities: Some(
+                    [
+                        (
+                            creator.into(),
+                            GroupMemberIdentity {
+                                username: None,
+                                phone_visible: false
+                            }
+                        ),
+                        (
+                            ADA.into(),
+                            GroupMemberIdentity {
+                                username: None,
+                                phone_visible: true
+                            }
+                        ),
+                        (
+                            GRACE.into(),
+                            GroupMemberIdentity {
+                                username: None,
+                                phone_visible: true
+                            }
+                        ),
+                    ]
+                    .into()
+                ),
+                member_aliases: [
+                    ("900@lid".into(), creator.into()),
+                    ("200@lid".into(), ADA.into())
+                ]
+                .into(),
             }
         );
         // Unsaid modes are WhatsApp's default: admins only.
         let bare = settings_of(&GroupMetadata::new(GROUP.parse().unwrap()), &lids);
         assert!(!bare.members_add && !bare.members_share_link);
+    }
+
+    #[tokio::test]
+    async fn member_usernames_follow_group_snapshots_and_new_privacy_id_mappings() {
+        let (mut worker, _) = group_worker(false);
+        let lid = "900@lid";
+        let mut participant = GroupParticipant::new(lid.parse().unwrap());
+        participant.username = Some("example.handle".into());
+        let mut metadata = GroupMetadata::new(GROUP.parse().unwrap());
+        metadata.participants.push(participant);
+        let save = |worker: &Worker, metadata: &GroupMetadata| {
+            worker
+                .archive
+                .set_group_settings(GROUP, &settings_of(metadata, &worker.lid_to_pn))
+                .unwrap();
+        };
+        save(&worker, &metadata);
+        let identity = |worker: &Worker, id: &str| {
+            let settings = row(worker).group_settings.unwrap();
+            settings.member_identities.as_ref().unwrap()[settings.member_id(id)].clone()
+        };
+        assert_eq!(
+            identity(&worker, lid).username.as_deref(),
+            Some("@example.handle")
+        );
+        worker.learn_lid("900", "15550000001");
+        assert_eq!(identity(&worker, lid), identity(&worker, ADA));
+        assert!(!identity(&worker, ADA).phone_visible);
+
+        metadata.participants[0].username = Some("@updated.handle".into());
+        save(&worker, &metadata);
+        assert_eq!(
+            identity(&worker, lid).username.as_deref(),
+            Some("@updated.handle")
+        );
+        metadata.participants[0].username = None;
+        metadata.participants[0].phone_number = Some(ADA.parse().unwrap());
+        save(&worker, &metadata);
+        assert_eq!(
+            identity(&worker, ADA),
+            GroupMemberIdentity {
+                username: None,
+                phone_visible: true
+            }
+        );
     }
 
     #[tokio::test]
@@ -983,6 +1078,16 @@ mod tests {
             ]
             .into(),
         );
+        settings.member_identities = Some(
+            [(
+                ADA.into(),
+                GroupMemberIdentity {
+                    username: Some("@ada".into()),
+                    phone_visible: true,
+                },
+            )]
+            .into(),
+        );
         worker.archive.set_group_settings(GROUP, &settings).unwrap();
 
         let removal = Command::GroupManaged {
@@ -1004,7 +1109,8 @@ mod tests {
         assert_eq!(filed.member_tag(GRACE), Some("Coach"));
         let settings = filed.group_settings.unwrap();
         assert_eq!(settings.admins, [ME]);
-        assert!(settings.member_tag_aliases.is_empty());
+        assert!(settings.member_identities.unwrap().is_empty());
+        assert!(settings.member_aliases.is_empty());
     }
 
     #[tokio::test]

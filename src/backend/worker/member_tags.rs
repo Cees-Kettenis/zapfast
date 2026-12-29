@@ -288,7 +288,17 @@ mod tests {
             subject_generation: 0,
             settings: GroupSettings {
                 member_tags: Some([(phone.into(), tag.into())].into()),
-                member_tag_aliases: [("9@lid".into(), phone.into())].into(),
+                member_identities: Some(
+                    [(
+                        phone.into(),
+                        crate::model::GroupMemberIdentity {
+                            username: Some("@fixture".into()),
+                            phone_visible: true,
+                        },
+                    )]
+                    .into(),
+                ),
+                member_aliases: [("9@lid".into(), phone.into())].into(),
                 ..Default::default()
             },
             settings_generation: 0,
@@ -312,6 +322,11 @@ mod tests {
             assert_eq!(row.member_tag("9@lid"), Some(tag));
             assert_eq!(row.member_tag(NEW), Some(tag));
             assert_eq!(row.member_tag(OLD), None);
+            let identities = row.group_settings.unwrap().member_identities.unwrap();
+            assert!(!identities.contains_key(OLD));
+            assert_eq!(identities[NEW].username.as_deref(), Some("@fixture"));
+            // Only the fresh response disclosed the replacement number.
+            assert_eq!(identities[NEW].phone_visible, tag == "Keeper");
         }
     }
 
@@ -420,9 +435,7 @@ mod tests {
 
         const OLDER_LID: &str = "201@lid";
         let mut settings = row(&worker).group_settings.unwrap();
-        settings
-            .member_tag_aliases
-            .insert(OLDER_LID.into(), LID.into());
+        settings.member_aliases.insert(OLDER_LID.into(), LID.into());
         worker.archive.set_group_settings(GROUP, &settings).unwrap();
         mark_sent(&mut worker, "edit", "Captain");
         worker.server_ack(&ack("edit", false));
@@ -444,7 +457,7 @@ mod tests {
             !row(&worker)
                 .group_settings
                 .unwrap()
-                .member_tag_aliases
+                .member_aliases
                 .contains_key(OLDER_LID)
         );
         assert_eq!(row(&worker).member_tag(PEER), Some("Coach"));
@@ -460,6 +473,16 @@ mod tests {
         let (mut worker, events, _commands, _wa) = super::super::receipt_tests::worker();
         let snapshot = |id: &str, tag: &str| crate::model::GroupSettings {
             member_tags: Some([(id.into(), tag.into())].into()),
+            member_identities: Some(
+                [(
+                    id.into(),
+                    crate::model::GroupMemberIdentity {
+                        username: Some("@example".into()),
+                        phone_visible: false,
+                    },
+                )]
+                .into(),
+            ),
             ..Default::default()
         };
         for (group, id, tag) in [(CLUB, LID, "Treasurer"), (TEAM, PHONE, "Goalkeeper")] {
@@ -477,6 +500,9 @@ mod tests {
             let tags = settings.member_tags.as_ref().unwrap();
             assert!(tags.contains_key(PHONE));
             assert!(!tags.contains_key(LID));
+            let identity = &settings.member_identities.as_ref().unwrap()[settings.member_id(LID)];
+            assert_eq!(identity.username.as_deref(), Some("@example"));
+            assert!(!identity.phone_visible);
         };
         for (group, tag) in [(CLUB, "Treasurer"), (TEAM, "Goalkeeper")] {
             check(&worker.archive.chat(group).unwrap().unwrap(), tag);

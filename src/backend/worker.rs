@@ -4959,9 +4959,10 @@ impl Worker {
                     // edit a group's info; a group we left has nothing to ask.
                     && (chat.info_locked.is_some() || chat.left)
                     && (chat.group_description.is_some() || chat.left)
-                    // An empty tag map is still a complete snapshot.
+                    // An empty member detail map is still a complete snapshot.
                     && (chat.group_settings.is_some_and(|settings| settings.member_tags.is_some()
-                        && settings.member_tags_enabled.is_some())
+                        && settings.member_tags_enabled.is_some()
+                        && settings.member_identities.is_some())
                         || chat.left)
             });
             if known {
@@ -12556,7 +12557,7 @@ impl Worker {
                 .flatten()
                 .is_some_and(|row| !row.left)
         {
-            // The first open refreshes member tags after a background fetch or
+            // The first open refreshes usernames after a background fetch or
             // starts a new retry budget if that fetch exhausted its attempts.
             // Preserve outstanding requests, backoff, and permanent failures.
             self.group_info_opened.insert(chat.clone());
@@ -24975,6 +24976,7 @@ mod receipt_tests {
                 settings: crate::model::GroupSettings {
                     member_tags: Some(Default::default()),
                     member_tags_enabled: Some(false),
+                    member_identities: Some(Default::default()),
                     ..Default::default()
                 },
                 settings_generation: 0,
@@ -25010,6 +25012,7 @@ mod receipt_tests {
             settings: crate::model::GroupSettings {
                 member_tags: Some(Default::default()),
                 member_tags_enabled: Some(false),
+                member_identities: Some(Default::default()),
                 ..Default::default()
             },
             settings_generation: 0,
@@ -25288,6 +25291,7 @@ mod receipt_tests {
                     settings: crate::model::GroupSettings {
                         member_tags: Some(Default::default()),
                         member_tags_enabled: Some(false),
+                        member_identities: Some(Default::default()),
                         ..Default::default()
                     },
                     settings_generation: 0,
