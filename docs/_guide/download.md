@@ -99,6 +99,12 @@ To run {{ app }} without installing it, extract a ZIP and open
 sudo apt install ~/Downloads/{{ name }}_{{ v }}_amd64.deb   # or _arm64.deb
 ```
 
+If you use [deb-get](https://github.com/wimpysworld/deb-get) on a
+[supported release](https://github.com/wimpysworld/deb-get/blob/main/01-main/packages/zapfast),
+run `deb-get install zapfast` instead. It picks the latest `.deb` for your
+processor. Run `deb-get update` and then `deb-get upgrade` to update {{ app }}
+along with your other deb-get packages.
+
 ### Fedora and openSUSE
 
 - [RPM package (Intel and AMD, 64-bit)]({{ base }}/{{ name }}-{{ v }}-1.x86_64.rpm)
