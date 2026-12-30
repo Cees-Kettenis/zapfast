@@ -1426,8 +1426,11 @@ To hear less from busy chats, set **Limit repeat notifications** in
 sends one notification, then stays quiet for 10 minutes or until you read it,
 here or on another device. In a group, a mention of you or a reply to you always notifies.
 
-Press `Ctrl+/` or click the keyboard button under the composer to list all
-shortcuts.
+Press `Ctrl+/` (`Command+/` on macOS) or open **Settings > About > Keyboard
+shortcuts** to list all shortcuts. To show hints under the message box, turn
+on **Show shortcut hints under the message box** in that dialog. Click **×**
+beside the hints to hide them again. Hints start off on new installations.
+Updating ZapFast keeps your saved choice.
 
 ## Screen readers
 

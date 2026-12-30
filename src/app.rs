@@ -34834,6 +34834,7 @@ mod tests {
     fn dismissing_shortcut_hints_persists_and_focusing_keeps_the_draft() {
         let mut app = app();
         let ctx = egui::Context::default();
+        app.settings.show_shortcut_hints = true;
         app.composer = "Unsent draft".into();
         app.focus_search = true;
         app.apply(Action::SetShortcutHints(false), &ctx);

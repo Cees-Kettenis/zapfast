@@ -499,8 +499,8 @@ pub struct Settings {
     pub wallpaper_image: Option<std::path::PathBuf>,
     /// Last open chat, restored at startup.
     pub last_chat: Option<String>,
-    /// The hint bar under the composer, hidden with its × and shown again
-    /// from the Keyboard shortcuts dialog.
+    /// Shortcut hints under the composer and when no chat is open.
+    /// Enabled from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
     /// Recently used emoji, newest first.
     pub recent_emoji: Vec<String>,
@@ -731,7 +731,7 @@ impl Default for Settings {
             dark_wallpaper_color: WallpaperColor::Theme,
             wallpaper_image: None,
             last_chat: None,
-            show_shortcut_hints: true,
+            show_shortcut_hints: false,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
@@ -1500,6 +1500,17 @@ mod tests {
         settings.save(&path).unwrap();
         let stored = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         (settings, stored)
+    }
+
+    #[test]
+    fn shortcut_hints_start_hidden_and_keep_the_saved_choice() {
+        assert!(!Settings::default().show_shortcut_hints);
+        assert!(!load_from("{}").0.show_shortcut_hints);
+        for show in [true, false] {
+            let (settings, stored) = load_from(&format!(r#"{{"show_shortcut_hints":{show}}}"#));
+            assert_eq!(settings.show_shortcut_hints, show);
+            assert_eq!(stored["show_shortcut_hints"], show);
+        }
     }
 
     #[test]

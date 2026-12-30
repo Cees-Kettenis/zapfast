@@ -377,8 +377,8 @@ computer. **Files** shows the archive, the downloads folder (which you can
 change; earlier downloads stay where they are), and this run's log.
 
 Some choices are made where they are used and remembered in `settings.json`:
-the shortcut hints bar under the composer (its × hides it, and **Show shortcut
-hints under the message box** in the Keyboard shortcuts dialog brings it back),
+the shortcut hints bar under the composer (off by default, enabled with
+**Show shortcut hints under the message box** in the Keyboard shortcuts dialog),
 **Also save to your phone's contacts** where you add or rename a contact, voice
 playback speed, and the chat list and search pane widths.
 
